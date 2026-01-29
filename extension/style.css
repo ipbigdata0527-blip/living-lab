@@ -1,0 +1,65 @@
+body {
+  font-family: "Noto Sans KR", sans-serif;
+  background: #f7f9fc;
+}
+
+#chat-container {
+  width: 400px;
+  height: 500px;
+  border-radius: 10px;
+  background: white;
+  box-shadow: 0 0 10px rgba(0,0,0,0.15);
+  display: flex;
+  flex-direction: column;
+  padding: 10px;
+}
+
+#chat-box {
+  flex: 1;
+  overflow-y: auto;
+  padding: 5px;
+}
+
+.user-msg {
+  background: #0D79DF;
+  color: white;
+  border-radius: 12px;
+  padding: 8px 10px;
+  margin: 5px;
+  text-align: right;
+}
+
+.ai-msg {
+  background: #e9eef6;
+  color: #333;
+  border-radius: 12px;
+  padding: 8px 10px;
+  margin: 5px;
+  text-align: left;
+}
+
+#input-area {
+  display: flex;
+  gap: 5px;
+}
+
+#user-input {
+  flex: 1;
+  border-radius: 5px;
+  border: 1px solid #ccc;
+  padding: 6px;
+}
+
+#send-btn {
+  background: #0D79DF;
+  color: white;
+  border: none;
+  border-radius: 5px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.chat-bubble {
+  white-space: pre-wrap;      /* \n 보존 */
+  word-break: break-word;
+}

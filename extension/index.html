@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8"/>
+  <title>AI 분석 도우미</title>
+<style>
+  body {
+    font-family: system-ui, Segoe UI, Roboto, Apple SD Gothic Neo, sans-serif;
+    margin: 0;
+    /* Tableau 확장 프로그램의 배경을 투명하게 설정하여 대시보드 콘텐츠가 비치도록 함 */
+    background: transparent; 
+  }
+
+  /* 📌 수정: .box의 최대 너비를 줄여서 대시보드 콘텐츠 침범 최소화 */
+  .box {
+    max-width: 300px; /* 400px에서 300px로 줄임 */
+    /* 대시보드 오른쪽으로 정렬되도록 조정 */
+    margin: 15px 15px 15px auto; 
+    padding: 16px;
+    background: white; /* 박스 자체 배경을 흰색으로 지정 */
+    border-radius: 10px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1); /* 그림자 추가로 영역 명확화 */
+  }
+
+  /* .chat 높이 유지 (이전 수정 반영) */
+  .chat {
+    border: 1px solid #ddd;
+    border-radius: 10px;
+    padding: 12px;
+    height: 400px; 
+    overflow: auto;
+    background: #fafafa
+  }
+
+  /* .msg 마진 유지 (이전 수정 반영) */
+  .msg {
+    margin: 10px 0; 
+    display: flex
+  }
+
+  .me {
+    justify-content: flex-end
+  }
+
+  .bubble {
+    max-width: 90%;
+    padding: 10px 12px;
+    border-radius: 12px;
+    line-height: 1.45;
+    white-space: normal
+  }
+
+  .bubble.me {
+    background: #e6f2ff
+  }
+
+  .bubble.bot {
+    background: #fff;
+    border: 1px solid #eee;
+    /* 텍스트가 컨테이너를 가득 채우지 않도록 정렬 */
+    text-align: left; 
+  }
+
+  .row {
+    display: flex;
+    margin-top: 10px;
+    gap: 8px
+  }
+
+  input {
+    flex: 1;
+    padding: 10px;
+    border-radius: 8px;
+    border: 1px solid #ccc;
+    /* 입력창이 버튼 영역을 침범하지 않도록 최소 너비 설정 */
+    min-width: 0; 
+    font-size: 10px;
+  }
+
+  button {
+    padding: 8px 8px;
+    border: 0;
+    border-radius: 8px;
+    background: #2d66f6;
+    color: #fff;
+    cursor: pointer;
+    white-space: nowrap; 
+    font-size: 8px; /* 버튼 텍스트 크기 조정 */
+  }
+
+  /* 숨김 토글용 */
+  #chat-panel.hidden {
+    display: none;
+  }
+
+  /* 📌 수정: 패널 레이아웃 너비를 100%로 설정하고, .box에서 너비를 관리 */
+  #chat-panel {
+    width: 100%; 
+    height: 100%;
+    overflow: hidden; /* .box의 스크롤에 의존 */
+  }
+</style>
+</head>
+<body>
+<div class="box" id="chat-panel">
+  <h2>AI 분석 도우미</h2>
+  <div id="chat" class="chat"></div>
+  <div class="row">
+    <input id="q" placeholder="예) IPC 상위 / 출원인 Top / 연도별 추이 / IPC SNA"/>
+    <button id="send">보내기</button>
+    <button id="resetChat">대화초기화</button>
+  </div>
+</div>
+
+<script>
+/** =============================
+ *  설정
+ *  =============================*/
+const API = "http://127.0.0.1:8090/chat";
+const STORAGE_KEY = "ai_chat_log_v1";  // 로컬스토리지에 대화 저장
+
+const chat = document.getElementById('chat');
+const q    = document.getElementById('q');
+const btn  = document.getElementById('send');
+const resetbtn  = document.getElementById('resetChat');
+
+
+
+let sessionId = crypto.randomUUID(); // 새로고침 시마다 새 세션 ID 생성
+
+
+
+/** =============================
+ *  마크다운 라이트 → HTML 렌더
+ *  - **굵게**, *기울임*, 줄바꿈 \n
+ *  - 아주 간단한 렌더러 (스크립트 삽입 방지용 이스케이프 포함)
+ *  =============================*/
+function escapeHtml(s){
+  return s
+    .replaceAll('&','&amp;')
+    .replaceAll('<','&lt;')
+    .replaceAll('>','&gt;');
+}
+function mdLite(text){
+  let t = escapeHtml(text);
+  // **bold**
+  t = t.replace(/(^|[^\\])\*\*(.+?)\*\*/g, (_,p1,p2)=> p1 + '<b>' + p2 + '</b>');
+  // *italic*
+  t = t.replace(/(^|[^\\])\*(.+?)\*/g,   (_,p1,p2)=> p1 + '<i>' + p2 + '</i>');
+  // 줄바꿈
+  t = t.replace(/\n/g,'<br>');
+  // 글머리 기호(간단)
+  t = t.replace(/(^|\n)\s*•\s/g, '$1&nbsp;&bull; ');
+  return t;
+}
+
+/** =============================
+ *  대화 기록 복원/저장
+ *  =============================*/
+function saveLog(){
+  const items = [...chat.querySelectorAll('.msg')].map(el=>{
+    const mine = el.classList.contains('me');
+    // return {role: mine ? 'me' : 'bot', html: el.querySelector('.bubble').innerHTML};
+    
+    // HTML 대신 원본 텍스트를 저장하여 복원 시 재렌더링
+
+    const text = el.querySelector('.bubble').textContent.trim();
+
+    return {role: mine ? 'me' : 'bot', text: text};
+  });
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+}
+function restoreLog(){
+  const raw = localStorage.getItem(STORAGE_KEY);
+  if(!raw) return;
+  try{
+    const items = JSON.parse(raw);
+    // items.forEach(x => addHtml(x.role === 'me' ? 'me' : 'bot', x.html, true));
+
+    
+    items.forEach(x => {
+        // 복원 시 mdLite를 다시 사용하여 HTML로 변환
+        add(x.role === 'me' ? 'me' : 'bot', x.text, true)
+    });
+    chat.scrollTop = chat.scrollHeight;
+  }catch(_){}
+}
+
+/** =============================
+ *  메시지 출력
+ *  =============================*/
+function addHtml(kind, html, skipSave=false){
+  const line = document.createElement('div');
+  line.className = 'msg ' + (kind==='me'?'me':'');
+  const b = document.createElement('div');
+  b.className = 'bubble ' + (kind==='me'?'me':'bot');
+  b.innerHTML = html;
+  line.appendChild(b);
+  chat.appendChild(line);
+  chat.scrollTop = chat.scrollHeight;
+  if(!skipSave) saveLog();
+}
+// function add(kind, text){
+//   addHtml(kind, mdLite(text));
+// }
+
+
+function add(kind, text, skipSave=false){
+  addHtml(kind, mdLite(text), skipSave);
+}
+
+// // ✅ 대시보드별 세션 분리
+// const sessionId = crypto.randomUUID(); // 새로고침 시마다 새 세션 ID 생성
+
+
+/** =============================
+ *  전송/요청
+ *  =============================*/
+async function ask(){
+  const m = q.value.trim();
+  if(!m){ q.focus(); return; }
+
+  add('me', m);
+  q.value = '';
+  // 다음 프레임에 포커스 유지(탭로우·웹뷰에서도 안정)
+  requestAnimationFrame(()=> q.focus());
+
+  try{
+    const r = await fetch(API + "?message=" + encodeURIComponent(m) + "&session_id=" + sessionId);
+    const j = await r.json();
+
+    // 서버가 answer_html 을 내려주는 경우 우선 사용
+    if(j.answer_html){
+      addHtml('bot', j.answer_html);
+    }else{
+      add('bot', j.answer || '(응답 없음)');
+    }
+  }catch(e){
+    add('bot', '서버에 연결되지 않았습니다.');
+  }
+}
+
+
+/** =============================
+ * 초기화/재설정
+ * =============================*/
+async function resetChat(){
+
+  
+    // 1. 로컬 스토리지의 대화 기록 삭제 (가장 중요)
+
+    localStorage.removeItem(STORAGE_KEY);
+
+    // 2. 화면(UI) 초기화
+    chat.innerHTML = '';
+
+    
+    // 3. 입력 필드 초기화
+
+    q.value = '';
+
+    requestAnimationFrame(()=> q.focus());
+
+
+
+    // 4. 새로운 세션 ID 생성
+
+    // 서버가 이전 대화 이력을 참고하지 않도록 새로운 세션을 시작합니다.
+    // sessionId = crypto.randomUUID(); 
+
+    
+    // 초기화 완료 메시지를 화면에 표시
+    add('bot', '✅ 대화 기록이 초기화되었습니다. 새로운 대화를 시작해 주세요.', true);
+
+    // 첫 안내 메시지 재출력
+    add('bot',
+        '안녕하세요!\n대시보드에 대해 무엇이든 물어보세요.\n예) "IPC 상위", "출원인 Top", "연도별 추이", "IPC SNA 설명"', true
+    );
+
+
+    
+}
+
+// 가상의 함수: 실제 환경에 맞게 구현 필요
+function generateNewSessionId() {
+    // 임시로 간단한 랜덤 ID를 생성하여 반환 (실제 환경에서는 더 강력한 방법 사용 권장)
+    return 'session_' + Math.random().toString(36).substring(2, 9);
+}
+
+/** =============================
+ *  이벤트 바인딩
+ *  =============================*/
+// 버튼 클릭
+btn.addEventListener('click', ask);
+// 초기화 버튼 클릭
+resetbtn.addEventListener('click', resetChat);
+
+// 엔터 전송(Shift+Enter는 줄바꿈—input이라 사실상 엔터 전송)
+q.addEventListener('keydown', (e)=>{
+  if(e.key === 'Enter' && !e.shiftKey){
+    e.preventDefault();
+    ask();
+  }
+});
+
+// 페이지/패널 열릴 때 포커스
+window.addEventListener('load', ()=>{
+  restoreLog();                           // 이전 대화 복원
+  if(chat.children.length === 0){
+    // 첫 안내 메시지
+    add('bot',
+      '안녕하세요!\n대시보드에 대해 무엇이든 물어보세요.\n예) "IPC 상위", "출원인 Top", "연도별 추이", "IPC SNA 설명"'
+    );
+  }
+  setTimeout(()=> q.focus(), 100);
+});
+</script>
+
+<!-- Tableau Extensions API (대시보드에서 토글 버튼으로 열고닫기용) -->
+<script src="https://tableau.github.io/extensions-api/lib/tableau.extensions.1.latest.js"></script>
+<script>
+  // 대시보드에서 ‘토글’ 역할을 할 워크시트 이름
+  const TOGGLER_SHEET_NAME = 'AI 토글'; // 실제 시트명으로 변경
+
+  function togglePanel() {
+    const el = document.getElementById('chat-panel');
+    el.classList.toggle('hidden');
+    if(!el.classList.contains('hidden')){
+      // 다시 열릴 때 입력창에 자동 포커스
+      setTimeout(()=> document.getElementById('q').focus(), 120);
+    }
+  }
+
+  // 확장 초기화 + 토글 시트의 선택 이벤트 구독
+  if(window.tableau){
+    tableau.extensions.initializeAsync().then(async () => {
+      const dashboard = tableau.extensions.dashboardContent.dashboard;
+      const toggleSheet = dashboard.worksheets.find(w => w.name === TOGGLER_SHEET_NAME);
+
+      if (!toggleSheet) {
+        console.warn(`[Extensions] 토글 시트를 찾을 수 없습니다: ${TOGGLER_SHEET_NAME}`);
+        return;
+      }
+
+      // 버튼처럼 사용: 클릭 시 패널 토글 후 선택 해제
+      toggleSheet.addEventListener(tableau.TableauEventType.MarkSelectionChanged, async () => {
+        togglePanel();
+        try { await toggleSheet.clearSelectedMarksAsync(); } catch(e){ console.warn(e); }
+      });
+    }).catch(e=>console.warn(e));
+  }
+</script>
+</body>
+</html>
